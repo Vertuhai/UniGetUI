@@ -217,6 +217,9 @@ minisign key in `[package.metadata.binstall.signing]`, a valid `<binary URL>.sig
 signature from that key; a declared key with no published signature, or another signing
 scheme, uses source compilation. No cargo-quickinstall or other third-party build host is used.
 Checksums of crates.io source archives are never reused as binary checksums.
+Overrides gated solely on a minimum `cargo-binstall` version do not apply to UniGetUI;
+it uses the publisher's default and exact-target metadata instead. Other `cfg` overrides
+still trigger source compilation.
 
 When a compatible verified binary is unavailable, the operation log explains the fallback
 to `cargo install --locked` for the same version. Custom Cargo/build options and elevated
@@ -613,7 +616,7 @@ An explicitly requested scope on a bundle entry is used for its installation whi
 | `package details` | `--id <package-id>` | `--manager <id>`, `--source <source>` | Returns the package details payload. |
 | `package versions` | `--id <package-id>` | `--manager <id>`, `--source <source>` | Returns installable versions when supported by the manager. |
 | `package installed` | None | `--manager <id>` | Lists installed packages. |
-| `package updates` | None | `--manager <id>` | Lists available updates. |
+| `package updates` | None | `--manager <id>`, `--refresh` | Lists available updates. With `--refresh` (or `--refresh true`), it waits for any update check already running, then starts a new one and returns the list once that check finishes, waiting up to 30 minutes. That check only lists, like the Devolutions Agent's rescans: it never starts automatic updates, and a manager whose listing fails partway returns no updates for it. |
 | `package install` | `--id <package-id>` | `--manager <id>`, `--source <source>`, `--version <version>`, `--scope <scope>`, `--pre-release`, `--elevated true\|false`, `--interactive true\|false`, `--skip-hash true\|false`, `--architecture <value>`, `--location <path>`, `--wait true\|false`, `--detach` | Installs a package. Async mode returns an operation id immediately. |
 | `package download` | `--id <package-id>` | `--manager <id>`, `--source <source>`, `--version <version>`, `--scope <scope>`, `--wait true\|false`, `--detach`, `--output <path>` | Downloads a package artifact. |
 | `package reinstall` | `--id <package-id>` | Same options as `package install` | Re-runs installation for an installed package. |

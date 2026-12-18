@@ -97,9 +97,20 @@ source whose responses carry `X-Artifactory-Id` or `X-JFrog-Version`, or the
 `http://jfrog.com/xmlns/nuget/` namespace in their body (which survives a proxy that strips
 headers), therefore skips `GetUpdates()` after its first answer, and on later checks for an hour,
 and each installed package is looked up by id instead.
-On other servers, when every `GetUpdates()` batch comes back empty, one `includeAllVersions=true`
-request tells "nothing is newer" (still empty: stop there) from "this server ignores the
-request", which leads to the same lookup by id.
+On other servers, when the first `GetUpdates()` batch answers 404, 405, or 501 (such as Azure
+Artifacts V2, which does not implement `GetUpdates()`), update checking falls back to per-id
+lookup and remembers the source for an hour once `FindPackagesById()` responds over HTTP; if
+`FindPackagesById()` also fails or is unreachable, the failure is reported and the source is not
+remembered. When every `GetUpdates()` batch comes back empty with HTTP 200, one
+`includeAllVersions=true` request tells "nothing is newer" (still empty: stop there) from "this
+server ignores the request", which leads to the same lookup by id.
+
+For V2 substring search (`UseSubstringSearch`, used by Windows PowerShell), `Packages()` filters
+with `substringof('<lower>',tolower(Id))` (for case-insensitive matching on case-sensitive OData
+feeds such as Azure Artifacts V2) and `IsLatestVersion` / `IsAbsoluteLatestVersion` (without
+`eq true`, which Azure Artifacts V2 rejects with HTTP 400); if a feed still rejects the first
+`Packages()` request with 400, 404, 405, or 501, search falls back to `Search()` and remembers
+that source for an hour on success.
 
 That lookup runs for several packages at once (`NuGetV3Client.MaxConcurrentRequests`); a failure
 looking up one package is logged against that package alone, and once the feed cannot be reached
@@ -110,7 +121,7 @@ pre-releases) without `semVerLevel`, because Artifactory ignores `IsLatestVersio
 eligible version above the installed one wins, and `next` links are followed, so a server that
 ignores the filter costs pages, not a wrong answer. Paging stops at a link already fetched or a
 page that adds no version, since some servers answer a paged link with the first page again.
-When the filtered request lists nothing for the id, the full
+When the filtered request lists nothing for the id (or is rejected with 400/501), the full
 `FindPackagesById()?semVerLevel=2.0.0` listing is read instead. Versions published in 1900 are
 unlisted and skipped. Packages no version of which is listed are named in one log line per
 source with whether credentials were sent; a response whose entries cannot be read is logged with
@@ -388,14 +399,19 @@ Only local builds, test fixtures and dry runs pass `/DUnsignedInstaller`. Before
 `scripts/verify-inno-signatures.ps1` verifies both images against the signed app host for
 that architecture; signing only the outer file breaks installs under Smart App Control.
 
-The `.NET Tests` workflow runs the Windows build/tests, the full-trim NativeAOT publish and,
-on Ubuntu, the Linux and macOS self-update tests (`test-linux-self-update`, which the Windows
-job reports as skipped) in parallel jobs. `test-codebase` is the aggregate gate and requires
-all three to succeed. That Ubuntu job also runs `LinuxDesktopEntryTests` from `UniGetUI.Tests`,
+The `.NET Tests` workflow runs the two format gates (`format`), the Windows build/tests, the
+full-trim NativeAOT publish and, on Ubuntu, the Linux and macOS self-update tests
+(`test-linux-self-update`, which the Windows job reports as skipped) in parallel jobs.
+`test-codebase` is the aggregate gate and requires all four to succeed. That Ubuntu job also runs `LinuxDesktopEntryTests` from `UniGetUI.Tests`,
 which builds for the portable framework off Windows; a test there that needs a Windows-only
 manager goes under `#if WINDOWS`.
-The test job builds once with two MSBuild nodes and runs the complete suite with
-`--no-build /m:1`; keep test hosts serial because suites share on-disk state. NativeAOT
+The Windows tests are split into three shards on separate runners, listed in
+`scripts/run-test-shard.ps1`: `engine-windows` and `engine-portable` each take one framework of
+`UniGetUI.PackageEngine.Tests` plus a few named projects, and `app` builds the whole solution and
+runs every other test project, so a new test project runs there without being listed. Rebalance
+the table when a shard grows much slower than the others. Inside a shard test hosts stay serial
+(`/m:1`) because suites share on-disk state; run a shard locally with
+`pwsh scripts/run-test-shard.ps1 -Shard app -Build`. NativeAOT
 already checks full trimming, so do not add a second warning-only full-trim publish.
 
 Do not copy and rename system executables to create process-test fixtures: endpoint
